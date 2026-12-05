@@ -1,49 +1,62 @@
 #!/usr/bin/env python3
-"""
-Streamlit app to demo the website graph analyzer.
-Run with: streamlit run app.py
-"""
-import streamlit as st
-from website_graph.analyzer import build_website_graph, graph_stats, to_pyvis
-import tempfile
+"""Streamlit demo for the Website Graph Analyzer."""
+
 import os
+import tempfile
+
+import streamlit as st
 import streamlit.components.v1 as components
 
-st.set_page_config(page_title="Website Graph Analyzer", layout="wide")
+from website_graph import build_website_graph, graph_stats, to_pyvis
 
-st.title("Website Graph Analyzer")
-st.write("Enter a starting URL and visualize the site's link graph. Use depth and limits to keep crawling safe.")
+st.set_page_config(page_title="Website Graph Analyzer", page_icon="🕸️", layout="wide")
 
-with st.form("crawl_form"):
-    start_url = st.text_input("Start URL", value="https://example.com")
-    max_pages = st.slider("Max pages", 10, 1000, 200, step=10)
-    max_depth = st.slider("Max depth", 1, 4, 2)
-    same_domain = st.checkbox("Restrict to same domain", value=True)
-    delay = st.slider("Delay between requests (seconds)", 0.0, 2.0, 0.5, step=0.1)
-    submit = st.form_submit_button("Analyze")
+st.title("🕸️ Website Graph Analyzer")
+st.caption("Crawl a public website and explore its internal link structure.")
 
-if submit:
-    with st.spinner("Crawling and building graph… (be patient)"):
-        G = build_website_graph(start_url, max_pages=max_pages, max_depth=max_depth, same_domain=same_domain, delay=delay)
-        stats = graph_stats(G)
-    st.subheader("Graph Metrics")
-    st.json(stats)
+with st.sidebar:
+    st.header("Crawl settings")
+    start_url = st.text_input("Starting URL", "https://example.com")
+    max_pages = st.slider("Maximum pages", 10, 300, 100, 10)
+    max_depth = st.slider("Maximum depth", 1, 4, 2)
+    same_domain = st.checkbox("Restrict to starting domain", True)
+    respect_robots = st.checkbox("Respect robots.txt", True)
+    delay = st.slider("Delay between requests", 0.0, 2.0, 0.5, 0.1)
 
-    if G.number_of_nodes() == 0:
-        st.warning("No nodes found — check the URL or increase max pages/depth.")
+if st.button("Analyze website", type="primary", use_container_width=True):
+    if not start_url.startswith(("http://", "https://")):
+        st.error("Enter a valid URL beginning with http:// or https://")
     else:
-        st.subheader("Interactive Graph (pyvis)")
-        net = to_pyvis(G, height="700px")
-        # save to a temporary HTML file and embed
-        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".html")
-        tmp_path = tmp.name
-        tmp.close()
-        net.show(tmp_path)
-        html = open(tmp_path, "r", encoding="utf-8").read()
-        components.html(html, height=700, scrolling=True)
-        try:
-            os.remove(tmp_path)
-        except Exception:
-            pass
+        with st.spinner("Crawling pages and building the graph…"):
+            try:
+                graph = build_website_graph(
+                    start_url,
+                    max_pages=max_pages,
+                    max_depth=max_depth,
+                    same_domain=same_domain,
+                    delay=delay,
+                    respect_robots=respect_robots,
+                )
+                stats = graph_stats(graph)
+            except Exception as exc:
+                st.error(f"Unable to crawl this website: {exc}")
+                st.stop()
 
-    st.info("Tip: try small sites first (low depth). To showcase on GitHub, deploy this app to Streamlit Community Cloud and link from your README.")
+        st.subheader("Graph metrics")
+        columns = st.columns(4)
+        columns[0].metric("Nodes", stats["nodes"])
+        columns[1].metric("Edges", stats["edges"])
+        columns[2].metric("Density", stats["density"])
+        columns[3].metric("Type", stats["classification"])
+
+        if graph.number_of_nodes() == 0:
+            st.warning("No pages were discovered. Check the URL and robots.txt settings.")
+        else:
+            st.subheader("Interactive graph")
+            network = to_pyvis(graph, height="700px")
+            temp = tempfile.NamedTemporaryFile(delete=False, suffix=".html")
+            temp.close()
+            network.show(temp.name)
+            with open(temp.name, "r", encoding="utf-8") as html_file:
+                components.html(html_file.read(), height=700, scrolling=True)
+            os.unlink(temp.name)
